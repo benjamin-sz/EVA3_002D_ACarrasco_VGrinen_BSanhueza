@@ -5,7 +5,7 @@ import cl.comprasegura.api.model.Rol;
 import cl.comprasegura.api.model.Usuario;
 import java.util.Arrays;
 
-/** Usuario que realiza la peticion, identificado por la cabecera {@code X-Usuario-Id}. */
+/** Usuario que realiza la peticion, identificado por su token JWT ({@code Authorization: Bearer}). */
 public class UsuarioActual {
 
     private final Long id;

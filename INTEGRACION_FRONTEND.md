@@ -6,7 +6,7 @@ El backend respeta los nombres de campo que ya usa el frontend (`codigo`, `nombr
 
 ## 1. Cliente HTTP
 
-Copie `frontend-integracion/api.js` a `src/datos/api.js`. Guarda al usuario que inicio sesion, envia su `id` en la cabecera `X-Usuario-Id` y maneja los errores.
+Copie `frontend-integracion/api.js` a `src/datos/api.js`. Al iniciar sesion guarda el token JWT y los datos del usuario, envia `Authorization: Bearer <token>` en cada peticion y maneja los errores (si el token vence, la API responde 401 y `api.js` cierra la sesion).
 
 ## 2. Proxy en desarrollo (`vite.config.js`)
 
@@ -35,7 +35,7 @@ export default defineConfig({
 | `quitarDelCarrito()`                               | `DELETE /api/carrito/items/{codigo}`                 |
 | `contarItems()` / `calcularTotal()`                | `cantidadTotal` y `total` de `GET /api/carrito`      |
 | `pagar()` (vaciar carrito)                         | `POST /api/pedidos` (descuenta stock y vacia carrito)|
-| *(nuevo)* inicio de sesion                         | `POST /api/auth/login` -> `{ id, correo, nombre, rol, estado, rut }`       |
+| *(nuevo)* inicio de sesion                         | `POST /api/auth/login` -> `{ token, tipo, expiraEn, usuario: { id, correo, nombre, rol, estado, rut } }` |
 
 Las validaciones de `validaciones.js` se **mantienen** en el formulario (para dar feedback inmediato);
 el backend las repite porque nunca debe fiarse del navegador. Si algo no pasa, responde 400 con
@@ -44,7 +44,7 @@ el backend las repite porque nunca debe fiarse del navegador. Si algo no pasa, r
 ## 4. Cambios que si hay que hacer
 
 1. **Pagina de Login** (nueva) que llame a `login(correo, clave)` y redirija al catalogo.
-   El carrito y "Pagar" requieren sesion: sin sesion (cabecera `X-Usuario-Id`) responde 401. Una forma simple:
+   El carrito y "Pagar" requieren sesion: sin sesion (sin token o con el token vencido) responde 401. Una forma simple:
    si `agregarAlCarrito` falla con `error.status === 401`, llevar a `/login`.
 2. **Los datos ahora llegan por red (asincronos).** Los componentes que hoy hacen
    `listarProductos()` o `buscarProducto()` directamente deben pasar a `useEffect` + `useState`:

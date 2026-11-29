@@ -1,6 +1,7 @@
 package cl.comprasegura.api.controller;
 
 import cl.comprasegura.api.dto.LoginRequest;
+import cl.comprasegura.api.dto.LoginResponse;
 import cl.comprasegura.api.dto.RegistroClienteRequest;
 import cl.comprasegura.api.dto.RegistroProveedorRequest;
 import cl.comprasegura.api.dto.RegistroResponse;
@@ -26,9 +27,9 @@ public class AuthController {
         this.authService = authService;
     }
 
-    /** Valida correo y clave y devuelve los datos del usuario (el frontend guarda su "id"). */
+    /** Valida correo y clave y entrega el token JWT junto con los datos del usuario. */
     @PostMapping("/login")
-    public UsuarioResponse login(@Valid @RequestBody LoginRequest req) {
+    public LoginResponse login(@Valid @RequestBody LoginRequest req) {
         return authService.login(req);
     }
 
@@ -45,7 +46,7 @@ public class AuthController {
         return authService.registrarCliente(req);
     }
 
-    /** Datos del usuario indicado en X-Usuario-Id (sirve para restaurar la sesion al recargar la pagina). */
+    /** Datos del usuario dueno del token (sirve para restaurar la sesion al recargar la pagina). */
     @GetMapping("/me")
     public UsuarioResponse me(UsuarioActual usuario) {
         return authService.perfil(usuario.getId());
