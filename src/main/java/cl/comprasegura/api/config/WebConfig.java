@@ -20,6 +20,7 @@ public class WebConfig implements WebMvcConfigurer {
 
     static {
         // Swagger no debe mostrar el usuario inyectado como si fuera un parametro de la peticion
+        // (el token se ingresa con el boton Authorize, ver OpenApiConfig)
         SpringDocUtils.getConfig().addRequestWrapperToIgnore(UsuarioActual.class);
     }
 

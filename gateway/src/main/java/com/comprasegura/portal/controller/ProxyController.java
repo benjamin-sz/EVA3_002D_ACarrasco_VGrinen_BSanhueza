@@ -2,6 +2,7 @@ package com.comprasegura.portal.controller;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -25,8 +26,6 @@ import java.net.URI;
  */
 @RestController
 public class ProxyController {
-
-    private static final String CABECERA_USUARIO = "X-Usuario-Id";
 
     private final RestClient cliente;
 
@@ -56,9 +55,10 @@ public class ProxyController {
                     .uri(URI.create(destino))
                     .accept(MediaType.APPLICATION_JSON);
 
-            String usuario = peticion.getHeader(CABECERA_USUARIO);
-            if (usuario != null && !usuario.isBlank()) {
-                envio = envio.header(CABECERA_USUARIO, usuario);
+            // Token JWT de la sesion: el backend lo valida, el gateway solo lo reenvia
+            String token = peticion.getHeader(HttpHeaders.AUTHORIZATION);
+            if (token != null && !token.isBlank()) {
+                envio = envio.header(HttpHeaders.AUTHORIZATION, token);
             }
 
             if (cuerpo != null && !cuerpo.isBlank()) {

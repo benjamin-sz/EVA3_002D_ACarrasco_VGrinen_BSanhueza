@@ -27,7 +27,7 @@ Esta API REST entrega los datos y las reglas de negocio que consume el frontend 
 - Obtener el detalle de un producto con su proveedor, precio y stock disponible
 - Registrar empresas proveedoras con validación de RUT, correo, teléfono, región y comuna
 - Registrar clientes compradores
-- Iniciar sesión e identificar al usuario en cada petición (cabecera `X-Usuario-Id`), con permisos según su rol
+- Iniciar sesión con **JWT**: el login entrega un token firmado que se envía en cada petición (`Authorization: Bearer <token>`), con permisos según su rol
 - Guardar el carrito de cada usuario en la base de datos, con control de stock
 - Confirmar la compra: genera el pedido, descuenta el stock y vacía el carrito
 - Aprobar o rechazar las solicitudes de registro de proveedores (administrador)
@@ -66,6 +66,7 @@ Frontend React ──────▶ │ Gateway (portal)      │ ────�
 | Spring Web | Gestionada por Spring Boot | Controladores y endpoints REST |
 | Spring Data JPA (Hibernate) | Gestionada por Spring Boot | Acceso a la base de datos mediante entidades y repositorios |
 | spring-security-crypto | Gestionada por Spring Boot | Solo el cifrado BCrypt de contraseñas |
+| jjwt (io.jsonwebtoken) | 0.12.6 | Generación y validación de los tokens JWT (HS256) |
 | springdoc-openapi (Swagger UI) | 2.6.0 | Documentación interactiva de los endpoints |
 | MySQL | 8 | Base de datos relacional |
 | Bean Validation | Gestionada por Spring Boot | Validación de los datos recibidos |
@@ -113,7 +114,8 @@ EVA3_002D_ACarrasco_VGrinen_BSanhueza/
 │   │   │   ├── model/               Entidades JPA
 │   │   │   ├── repository/          Acceso a datos
 │   │   │   ├── service/             Reglas de negocio
-│   │   │   ├── web/                 Identificación del usuario (cabecera X-Usuario-Id)
+│   │   │   ├── security/            JwtService: genera y valida los tokens JWT
+│   │   │   ├── web/                 Identificación del usuario a partir del token (Authorization: Bearer)
 │   │   │   └── validation/          Validador de RUT
 │   │   └── resources/
 │   │       ├── application.properties
@@ -172,6 +174,7 @@ export DB_URL="jdbc:mysql://localhost:3306/comprasegura?useSSL=false&allowPublic
 export DB_USER=comprasegura
 export DB_PASS=comprasegura
 export ADMIN_PASSWORD='Admin1234'
+export JWT_SECRET='una-clave-larga-y-aleatoria-de-al-menos-32-caracteres'
 ```
 
 | Variable | Obligatoria | Descripción |
@@ -179,6 +182,8 @@ export ADMIN_PASSWORD='Admin1234'
 | `DB_URL`, `DB_USER`, `DB_PASS` | Sí | Conexión a MySQL |
 | `ADMIN_PASSWORD` | Recomendada | Clave del administrador inicial. Si no se define, no se crea el administrador |
 | `ADMIN_EMAIL` | No | Correo del administrador. Por defecto `admin@comprasegura.cl` |
+| `JWT_SECRET` | Recomendada | Clave para firmar los tokens (mínimo 32 caracteres). Si no se define, se genera una temporal y las sesiones se pierden al reiniciar la API |
+| `JWT_EXPIRACION_MINUTOS` | No | Vigencia del token. Por defecto 120 minutos |
 | `PORT` | No | Puerto **interno** de la API. Por defecto 8081 |
 | `SERVER_ADDRESS` | No | Dirección donde escucha la API. Por defecto `127.0.0.1` (solo accesible desde la misma máquina, es decir, desde el gateway) |
 | `DDL_AUTO` | No | Modo de Hibernate para las tablas. Por defecto `update` |
@@ -230,7 +235,7 @@ Configuración en `gateway/src/main/resources/application.properties`:
 
 - **CORS:** se configura solo en el gateway (`CORS_ALLOWED_ORIGINS`). La API no tiene CORS.
 - **Enmascarado:** el frontend solo conoce la dirección del gateway. La dirección y el puerto de la API no salen en ninguna respuesta; si la API falla o no responde, el gateway devuelve un `503` genérico.
-- Solo viajan hacia la API las cabeceras `Accept`, `Content-Type` y `X-Usuario-Id`, y solo vuelven el código y el cuerpo JSON. Rutas internas como Swagger no pasan por el gateway.
+- Solo viajan hacia la API las cabeceras `Accept`, `Content-Type` y `Authorization` (el token JWT), y solo vuelven el código y el cuerpo JSON. Rutas internas como Swagger no pasan por el gateway.
 - Las rutas con `..`, `;` o `//` se rechazan con `400`.
 
 ## Documentación de la API (Swagger)
@@ -242,8 +247,12 @@ Con la API en ejecución, los endpoints se pueden ver y probar desde Swagger UI 
 | Swagger UI | http://localhost:8081/swagger-ui/index.html |
 | Especificación OpenAPI (JSON) | http://localhost:8081/v3/api-docs |
 
-Para probar las rutas que requieren sesión desde Swagger: ejecutar `POST /api/auth/login`, copiar el
-`id` de la respuesta y enviarlo en la cabecera `X-Usuario-Id`.
+Para probar las rutas con candado (requieren sesión) desde Swagger:
+
+1. Ejecutar `POST /api/auth/login` (el ejemplo ya trae el correo del administrador; la clave es la de `ADMIN_PASSWORD`).
+2. Copiar el valor de `token` de la respuesta.
+3. Presionar el botón **Authorize** (arriba a la derecha), pegar el token **sin** la palabra `Bearer` y confirmar.
+4. Desde ese momento Swagger envía `Authorization: Bearer <token>` en todas las rutas con candado.
 
 ## Roles
 
@@ -255,11 +264,11 @@ Para probar las rutas que requieren sesión desde Swagger: ejecutar `POST /api/a
 
 ## Endpoints de la API (CRUD)
 
-Las rutas marcadas como «Sesión» requieren la cabecera `X-Usuario-Id: <id del usuario>` (el `id` que devuelve el login). Estas rutas se llaman a través del gateway (puerto 8080).
+Las rutas marcadas como «Sesión» requieren la cabecera `Authorization: Bearer <token>` (el `token` que devuelve el login). Estas rutas se llaman a través del gateway (puerto 8080).
 
 | Método | Ruta | Acceso | Descripción |
 |---|---|---|---|
-| POST | `/api/auth/login` | Público | Valida correo y clave y entrega los datos del usuario (incluido su `id`) |
+| POST | `/api/auth/login` | Público | Valida correo y clave y entrega `{ token, tipo, expiraEn, usuario }` |
 | POST | `/api/auth/registro-proveedor` | Público | Solicitud de registro de un proveedor |
 | POST | `/api/auth/registro-cliente` | Público | Registro de un comprador |
 | GET | `/api/auth/me` | Sesión | Datos del usuario de la sesión |
@@ -293,7 +302,7 @@ Todos los errores responden con el mismo formato:
 | Código | Significado |
 |---|---|
 | 400 | Datos inválidos |
-| 401 | Sin sesión (falta `X-Usuario-Id` o el usuario no existe) o credenciales incorrectas |
+| 401 | Sin sesión (falta el token, es inválido o expiró), el usuario ya no existe, o credenciales incorrectas |
 | 403 | Sin permisos o cuenta pendiente de aprobación |
 | 404 | Recurso inexistente |
 | 409 | Registro duplicado o stock insuficiente |
@@ -306,27 +315,26 @@ que los componentes casi no cambian: lo que cambia es de dónde salen los datos.
 
 **Flujo de datos:**
 
-1. El frontend llama al gateway mediante `frontend-integracion/api.js`, que agrega la cabecera `X-Usuario-Id` en cada petición y maneja los errores.
+1. El frontend llama al gateway mediante `frontend-integracion/api.js`, que agrega la cabecera `Authorization: Bearer <token>` en cada petición y maneja los errores.
 2. En desarrollo, Vite redirige `/api` hacia el gateway (`http://localhost:8080`); en producción el frontend se construye con `VITE_API_URL` apuntando al gateway. El gateway maneja el CORS y reenvía a la API.
 3. La API identifica al usuario, aplica las reglas de negocio, consulta MySQL y responde en JSON.
 4. Si la sesión falta o ya no es válida (`401`), el frontend la descarta y lleva al usuario al login.
 
 El detalle paso a paso (qué función reemplaza a cuál) está en `INTEGRACION_FRONTEND.md`.
 
-## Identificación del usuario (sin JWT)
+## Autenticación con JWT
 
-El proyecto no usa JWT ni Spring Security:
+1. El usuario inicia sesión en `POST /api/auth/login` con su correo y contraseña. La API verifica la contraseña (guardada con BCrypt) y responde:
+   ```json
+   { "token": "eyJhbGciOiJIUzI1NiJ9...", "tipo": "Bearer", "expiraEn": 7200,
+     "usuario": { "id": 1, "correo": "...", "nombre": "...", "rol": "ADMIN", "estado": "APROBADA", "rut": null } }
+   ```
+2. El token está firmado con HS256 usando `JWT_SECRET`. Guarda el id del usuario (`sub`), su rol (`rol`) y la fecha de expiración (`exp`, por defecto 120 minutos).
+3. El frontend guarda el token y lo envía en cada petición: `Authorization: Bearer <token>`. El gateway lo reenvía tal cual.
+4. La API (`UsuarioActualResolver` + `JwtService`) valida la firma y la expiración. Si falta, fue alterado, se firmó con otra clave o venció, responde `401`.
+5. Con el id del token se lee al usuario de la base de datos en cada petición y se exige que su cuenta esté aprobada, así que una cuenta rechazada pierde el acceso de inmediato aunque su token siga vigente. Los permisos por rol se verifican en los controladores y servicios.
 
-1. El usuario inicia sesión en `POST /api/auth/login` con su correo y contraseña. La API verifica la contraseña (guardada con BCrypt) y devuelve los datos del usuario, incluido su `id`.
-2. El frontend guarda esos datos y envía el `id` en la cabecera `X-Usuario-Id` en cada petición.
-3. La API busca al usuario en la base de datos en cada petición y exige que su cuenta esté aprobada; una cuenta rechazada pierde el acceso de inmediato.
-4. Los permisos por rol (cliente, proveedor, administrador) se verifican en los controladores y servicios.
-
-> **Importante:** como no hay token firmado, la cabecera `X-Usuario-Id` no es una prueba de identidad:
-> cualquiera que pueda llamar al gateway y conozca el `id` de otro usuario podría actuar como él. Es
-> aceptable para un proyecto académico o de demostración, pero antes de usarlo con usuarios reales
-> hay que volver a agregar algún mecanismo de autenticación (tokens, sesión con cookie, etc.). Por eso
-> la API escucha solo en `127.0.0.1`: la única forma de llegar a ella debe ser pasando por el gateway.
+> La cabecera `X-Usuario-Id` de la versión anterior ya no se acepta: sin token firmado no hay acceso.
 
 ## Módulos y responsables
 
@@ -348,8 +356,9 @@ mvn test
 | Archivo de prueba | Elemento verificado | Casos |
 |---|---|---|
 | `RutUtilTest` | Validación del RUT: formato, largo y dígito verificador | 5 |
-| `FlujoCompletoTest` | Catálogo público, rutas que exigen sesión, registro y aprobación de proveedores, permisos por rol, validación de datos, carrito, compra y descuento de stock | 7 |
-| **Total API** | **2 archivos** | **12** |
+| `JwtServiceTest` | Generación y validación del token, clave distinta, texto inválido, clave temporal y configuración inválida | 5 |
+| `FlujoCompletoTest` | Catálogo público, login con token, rutas que exigen token (sin token, alterado, vencido, de otra clave, cabecera antigua), registro y aprobación de proveedores, permisos por rol, validación de datos, carrito, compra y descuento de stock | 9 |
+| **Total API** | **3 archivos** | **19** |
 
 Gateway:
 
@@ -383,7 +392,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now comprasegura
 ```
 
-Las variables de entorno del backend se definen en `/etc/comprasegura.env`. El gateway se instala igual, con
+Las variables de entorno del backend (incluida `JWT_SECRET`) se definen en `/etc/comprasegura.env`. El gateway se instala igual, con
 `deploy/comprasegura-gateway.service` y sus variables (`BACKEND_URL`, `CORS_ALLOWED_ORIGINS`) en
 `/etc/comprasegura-gateway.env`. El frontend se construye con `VITE_API_URL` apuntando al gateway y su
 origen se agrega a `CORS_ALLOWED_ORIGINS`.

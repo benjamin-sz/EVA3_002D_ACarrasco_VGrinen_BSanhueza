@@ -5,9 +5,11 @@
 // En produccion defina VITE_API_URL=http://IP_O_DOMINIO_DEL_GATEWAY:8080/api al construir el frontend
 // y agregue el origen del frontend a CORS_ALLOWED_ORIGINS del gateway (el gateway maneja el CORS).
 //
-// No hay tokens: al iniciar sesion se guarda el usuario y su "id" viaja en la cabecera X-Usuario-Id.
+// Sesion con JWT: el login entrega { token, tipo, expiraEn, usuario }. Se guardan el token y el
+// usuario, y el token viaja en cada peticion como "Authorization: Bearer <token>".
 const API_URL = import.meta.env.VITE_API_URL ?? "/api";
 const CLAVE_USUARIO = "usuario";
+const CLAVE_TOKEN = "token";
 
 export const getUsuario = () => {
   try {
@@ -16,14 +18,23 @@ export const getUsuario = () => {
     return null;
   }
 };
-const guardarUsuario = (usuario) =>
-  usuario ? localStorage.setItem(CLAVE_USUARIO, JSON.stringify(usuario)) : localStorage.removeItem(CLAVE_USUARIO);
+const getToken = () => localStorage.getItem(CLAVE_TOKEN);
+
+const guardarSesion = (sesion) => {
+  if (sesion) {
+    localStorage.setItem(CLAVE_TOKEN, sesion.token);
+    localStorage.setItem(CLAVE_USUARIO, JSON.stringify(sesion.usuario));
+  } else {
+    localStorage.removeItem(CLAVE_TOKEN);
+    localStorage.removeItem(CLAVE_USUARIO);
+  }
+};
 
 async function pedir(ruta, { metodo = "GET", cuerpo } = {}) {
   const headers = {};
   if (cuerpo !== undefined) headers["Content-Type"] = "application/json";
-  const usuario = getUsuario();
-  if (usuario) headers["X-Usuario-Id"] = String(usuario.id);
+  const token = getToken();
+  if (token) headers["Authorization"] = `Bearer ${token}`;
 
   const res = await fetch(API_URL + ruta, {
     method: metodo,
@@ -35,8 +46,8 @@ async function pedir(ruta, { metodo = "GET", cuerpo } = {}) {
   const datos = await res.json().catch(() => null);
 
   if (!res.ok) {
-    // Sesion inexistente o cuenta ya no valida: se descarta para que la app pida iniciar sesion de nuevo
-    if (res.status === 401 && ruta !== "/auth/login") guardarUsuario(null);
+    // Token ausente, expirado o cuenta ya no valida: se descarta para que la app pida iniciar sesion de nuevo
+    if (res.status === 401 && ruta !== "/auth/login") guardarSesion(null);
     const error = new Error(datos?.mensaje ?? "Error al comunicarse con el servidor.");
     error.status = res.status;
     error.errores = datos?.errores; // { campo: "mensaje" } en errores de validacion (400)
@@ -47,11 +58,11 @@ async function pedir(ruta, { metodo = "GET", cuerpo } = {}) {
 
 // ---- Autenticacion ----
 export async function login(correo, clave) {
-  const usuario = await pedir("/auth/login", { metodo: "POST", cuerpo: { correo, clave } });
-  guardarUsuario(usuario);
-  return usuario;
+  const sesion = await pedir("/auth/login", { metodo: "POST", cuerpo: { correo, clave } });
+  guardarSesion(sesion);
+  return sesion.usuario;
 }
-export const cerrarSesion = () => guardarUsuario(null);
+export const cerrarSesion = () => guardarSesion(null);
 export const usuarioActual = () => pedir("/auth/me");
 export const registrarProveedor = (datos) =>
   pedir("/auth/registro-proveedor", { metodo: "POST", cuerpo: datos });

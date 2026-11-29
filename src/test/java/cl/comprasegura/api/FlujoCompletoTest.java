@@ -3,6 +3,7 @@ package cl.comprasegura.api;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -11,19 +12,25 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.jsonwebtoken.Jwts;
+import java.nio.charset.StandardCharsets;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
+import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /**
- * Pruebas de integracion con H2 en memoria y identificacion por la cabecera X-Usuario-Id.
+ * Pruebas de integracion con H2 en memoria y sesion con JWT ({@code Authorization: Bearer <token>}).
  * Cada prueba usa datos propios para no depender del orden de ejecucion.
  */
 @SpringBootTest
@@ -36,12 +43,16 @@ class FlujoCompletoTest {
     @Autowired
     private ObjectMapper mapper;
 
+    @Value("${app.jwt.secret}")
+    private String secretoJwt;
+
     // ------------------------------------------------------------ utilidades
 
-    private ResultActions enviar(MockHttpServletRequestBuilder req, String usuarioId, Object cuerpo)
+    /** "token" es el JWT del login (o null para una peticion sin sesion). */
+    private ResultActions enviar(MockHttpServletRequestBuilder req, String token, Object cuerpo)
             throws Exception {
-        if (usuarioId != null) {
-            req.header("X-Usuario-Id", usuarioId);
+        if (token != null) {
+            req.header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
         }
         if (cuerpo != null) {
             req.contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(cuerpo));
@@ -53,7 +64,21 @@ class FlujoCompletoTest {
         String respuesta = enviar(post("/api/auth/login"), null, Map.of("correo", correo, "clave", clave))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        return mapper.readTree(respuesta).get("id").asText();
+        return mapper.readTree(respuesta).get("token").asText();
+    }
+
+    /** Token firmado con la clave indicada, para simular tokens falsificados o vencidos. */
+    private String tokenManual(String secreto, String sub, Date expira) {
+        return Jwts.builder()
+                .subject(sub)
+                .issuedAt(new Date(expira.getTime() - 3_600_000))
+                .expiration(expira)
+                .signWith(new SecretKeySpec(secreto.getBytes(StandardCharsets.UTF_8), "HmacSHA256"), Jwts.SIG.HS256)
+                .compact();
+    }
+
+    private Date enUnaHora() {
+        return new Date(System.currentTimeMillis() + 3_600_000);
     }
 
     private Map<String, Object> proveedorValido(String rut, String correo) {
@@ -98,12 +123,60 @@ class FlujoCompletoTest {
     // ------------------------------------------------------------ seguridad
 
     @Test
-    void rutasProtegidasExigenUsuario() throws Exception {
+    void rutasProtegidasExigenToken() throws Exception {
         enviar(get("/api/carrito"), null, null).andExpect(status().isUnauthorized());
         enviar(post("/api/productos"), null, productoValido("X")).andExpect(status().isUnauthorized());
-        enviar(get("/api/carrito"), "no-es-un-id", null).andExpect(status().isUnauthorized());
+        enviar(get("/api/carrito"), "no-es-un-token", null).andExpect(status().isUnauthorized());
         enviar(get("/api/admin/cuentas"), null, null).andExpect(status().isUnauthorized());
-        enviar(get("/api/carrito"), "999999", null).andExpect(status().isUnauthorized());
+
+        // El mecanismo anterior (cabecera X-Usuario-Id) ya no da acceso
+        mvc.perform(get("/api/carrito").header("X-Usuario-Id", "1")).andExpect(status().isUnauthorized());
+
+        // Sin el prefijo "Bearer " tampoco
+        String token = login("admin@comprasegura.cl", "Admin1234");
+        mvc.perform(get("/api/auth/me").header(HttpHeaders.AUTHORIZATION, token))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void loginEntregaTokenQueAbreLasRutasProtegidas() throws Exception {
+        enviar(post("/api/auth/login"), null, Map.of("correo", "admin@comprasegura.cl", "clave", "Admin1234"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token", notNullValue()))
+                .andExpect(jsonPath("$.tipo", is("Bearer")))
+                .andExpect(jsonPath("$.expiraEn", is(3600)))
+                .andExpect(jsonPath("$.usuario.rol", is("ADMIN")))
+                .andExpect(jsonPath("$.usuario.correo", is("admin@comprasegura.cl")));
+
+        String token = login("admin@comprasegura.cl", "Admin1234");
+        enviar(get("/api/auth/me"), token, null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rol", is("ADMIN")));
+    }
+
+    @Test
+    void tokenAlteradoVencidoODeOtraClaveDa401() throws Exception {
+        String token = login("admin@comprasegura.cl", "Admin1234");
+
+        // Firma alterada (se cambia un caracter en medio de la firma)
+        int i = token.lastIndexOf('.') + 5;
+        char c = token.charAt(i);
+        String alterado = token.substring(0, i) + (c == 'x' ? 'y' : 'x') + token.substring(i + 1);
+        enviar(get("/api/auth/me"), alterado, null).andExpect(status().isUnauthorized());
+
+        // Firmado con otra clave
+        String ajeno = tokenManual("otra-clave-que-no-es-la-del-servidor-1234567", "1", enUnaHora());
+        enviar(get("/api/auth/me"), ajeno, null).andExpect(status().isUnauthorized());
+
+        // Vencido
+        String vencido = tokenManual(secretoJwt, "1", new Date(System.currentTimeMillis() - 60_000));
+        enviar(get("/api/auth/me"), vencido, null)
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.mensaje", is("La sesion no es valida o expiro. Inicie sesion nuevamente.")));
+
+        // Firma valida pero el usuario no existe
+        String inexistente = tokenManual(secretoJwt, "999999", enUnaHora());
+        enviar(get("/api/carrito"), inexistente, null).andExpect(status().isUnauthorized());
     }
 
     @Test
