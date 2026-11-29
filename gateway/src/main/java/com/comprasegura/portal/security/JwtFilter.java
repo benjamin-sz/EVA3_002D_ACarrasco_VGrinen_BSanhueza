@@ -18,10 +18,24 @@ public class JwtFilter extends OncePerRequestFilter {
         this.jwtUtil = jwtUtil;
     }
 
-    @Override
+        @Override
     protected boolean shouldNotFilter(HttpServletRequest peticion) {
-        return !peticion.getRequestURI().startsWith("/api/")
-                || "OPTIONS".equalsIgnoreCase(peticion.getMethod());
+        String ruta = peticion.getRequestURI().replaceFirst("^/api/v1/", "/api/");
+        String metodo = peticion.getMethod();
+
+        if (!ruta.startsWith("/api/")) return true;
+        if ("OPTIONS".equalsIgnoreCase(metodo)) return true;
+        if (ruta.equals("/api/health")) return true;
+        if (ruta.startsWith("/api/auth/")) return true;
+
+        if ("GET".equalsIgnoreCase(metodo)) {
+            return ruta.startsWith("/api/productos")
+                    || ruta.equals("/api/categorias")
+                    || ruta.equals("/api/proveedores")
+                    || ruta.equals("/api/regiones");
+        }
+
+        return false;
     }
 
     @Override

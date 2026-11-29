@@ -29,14 +29,19 @@ public class ProxyController {
     public ResponseEntity<String> reenviar(HttpServletRequest peticion,
                                            @RequestBody(required = false) String cuerpo) {
 
+        String ruta = peticion.getRequestURI().replaceFirst("^/api/v1/", "/api/");
         String consulta = peticion.getQueryString();
-        String destino = microservicio + peticion.getRequestURI()
-                + (consulta == null ? "" : "?" + consulta);
+        String destino = microservicio + ruta + (consulta == null ? "" : "?" + consulta);
 
         try {
             RestClient.RequestBodySpec envio = cliente
                     .method(HttpMethod.valueOf(peticion.getMethod()))
                     .uri(URI.create(destino));
+
+            String autorizacion = peticion.getHeader("Authorization");
+            if (autorizacion != null) {
+                envio = envio.header("Authorization", autorizacion);
+            }
 
             if (cuerpo != null && !cuerpo.isBlank()) {
                 envio = envio.contentType(MediaType.APPLICATION_JSON).body(cuerpo);

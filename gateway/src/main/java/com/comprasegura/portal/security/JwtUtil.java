@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import io.jsonwebtoken.io.Decoders;
 
 @Component
 public class JwtUtil {
@@ -19,8 +20,8 @@ public class JwtUtil {
     @Value("${jwt.duracion}")
     private long duracion;
 
-    private SecretKey clave() {
-        return Keys.hmacShaKeyFor(secreto.getBytes(StandardCharsets.UTF_8));
+        private SecretKey clave() {
+        return Keys.hmacShaKeyFor(Decoders.BASE64.decode(secreto));
     }
 
     public String generar(String correo, String perfil) {
