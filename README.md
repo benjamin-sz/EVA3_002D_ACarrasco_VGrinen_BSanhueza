@@ -1,181 +1,249 @@
-# CompraSegura API
+# CompraSegura - Evaluación Parcial 3 - BACKEND
 
-Backend REST del portal CompraSegura (Desarrollo Fullstack II, sección 002D).
-**Spring Boot 3.3 · Java 17 · MySQL 8 · Spring Security + JWT**
+Portal de abastecimiento que conecta a una empresa con sus proveedores. Esta entrega
+corresponde a la parte del BackEnd del proyecto de CompraSegura.
 
-Reemplaza los datos simulados del frontend (`productos.js`, `carrito.js`, `cuentas.js` y `localStorage`)
-por una API con base de datos real y autenticación.
+**Asignatura:** Desarrollo Fullstack II (DSY1104)
+**Sección:** 002D
 
-## Requisitos
+## Integrantes
 
-- JDK 17 o 21 y Maven 3.9+
-- MySQL 8 (instalado en su equipo, o RDS en AWS)
+| Nombre | Usuario GitHub | Rol en el equipo |
+|---|---|---|
+| Angela Carrasco | AngeCO25 | Líder de equipo |
+| Vicente Grinen | vicentegrinen | Desarrollo |
+| Benjamín Sanhueza | benjamin-sz | Desarrollo |
 
-## Ejecutar en local
+## Qué hace la aplicación
 
-```bash
-# 1. MySQL 8 en marcha, con la base y el usuario (una sola vez):
-#    mysql -u root -p -e "CREATE DATABASE IF NOT EXISTS comprasegura; \
-#      CREATE USER IF NOT EXISTS 'comprasegura'@'localhost' IDENTIFIED BY 'comprasegura'; \
-#      GRANT ALL ON comprasegura.* TO 'comprasegura'@'localhost';"
+CompraSegura es una plataforma de compras para empresas que se abastecen de materiales
+de construcción, herramientas, pinturas, materiales eléctricos y artículos de ferretería.
 
-# 2. Variables de entorno (ver .env.example)
+Esta API REST entrega los datos y las reglas de negocio que consume el frontend en React:
+
+- Consultar el catálogo de productos y filtrarlo por categoría
+- Obtener el detalle de un producto con su proveedor, precio y stock disponible
+- Registrar empresas proveedoras con validación de RUT, correo, teléfono, región y comuna
+- Iniciar sesión y proteger las rutas con JWT según el rol del usuario
+- Guardar el carrito de cada usuario en la base de datos, con control de stock
+- Confirmar la compra: genera el pedido, descuenta el stock y vacía el carrito
+- Aprobar o rechazar las solicitudes de registro de proveedores (administrador)
+- Permitir que cada proveedor gestione únicamente sus propios productos
+
+En la Evaluación Parcial 2 el proyecto se reconstruyó con React y los datos se simulaban
+con `localStorage`. En esta entrega esos datos pasan a una base de datos MySQL, expuestos
+mediante una API con Spring Boot y autenticación JWT.
+
+## Tecnologías
+
+| Tecnología | Versión | Uso |
+|---|---|---|
+| Java | 17 | Lenguaje del backend |
+| Spring Boot | 3.3.5 | Framework base de la API REST |
+| Spring Web | Gestionada por Spring Boot | Controladores y endpoints REST |
+| Spring Data JPA (Hibernate) | Gestionada por Spring Boot | Acceso a la base de datos mediante entidades y repositorios |
+| Spring Security | Gestionada por Spring Boot | Control de acceso por rol y rutas protegidas |
+| JJWT | 0.12.6 | Generación y validación de tokens JWT |
+| MySQL | 8 | Base de datos relacional |
+| Bean Validation | Gestionada por Spring Boot | Validación de los datos recibidos |
+| Lombok | Gestionada por Spring Boot | Reducción de código repetitivo en las entidades |
+| Maven | 3.9+ | Gestión de dependencias y construcción del proyecto |
+| JUnit 5 y MockMvc | Gestionadas por Spring Boot | Pruebas unitarias y de integración |
+| H2 | Gestionada por Spring Boot | Base de datos en memoria solo para las pruebas |
+| Docker Compose | Opcional | MySQL local para desarrollo |
+
+## Estructura del proyecto
+
+```
+comprasegura-backend/
+├── deploy/                          Archivos de despliegue en AWS EC2
+│   ├── comprasegura.service         Servicio systemd del backend
+│   └── nginx-frontend.conf          Nginx del frontend con proxy hacia /api
+├── frontend-integracion/
+│   └── api.js                       Cliente HTTP listo para usar en el frontend
+├── src/
+│   ├── main/
+│   │   ├── java/cl/comprasegura/api/
+│   │   │   ├── config/              Seguridad, CORS, propiedades JWT y datos iniciales
+│   │   │   ├── controller/          Endpoints REST
+│   │   │   ├── dto/                 Objetos de entrada y salida de la API
+│   │   │   ├── exception/           Manejo centralizado de errores
+│   │   │   ├── model/               Entidades JPA
+│   │   │   ├── repository/          Acceso a datos
+│   │   │   ├── security/            Filtro y servicio JWT
+│   │   │   ├── service/             Reglas de negocio
+│   │   │   └── validation/          Validador de RUT
+│   │   └── resources/
+│   │       ├── application.properties
+│   │       └── regiones.json        Regiones y comunas de Chile
+│   └── test/                        Pruebas automatizadas
+├── .env.example                     Ejemplo de variables de entorno
+├── docker-compose.yml               MySQL para desarrollo local
+├── INTEGRACION_FRONTEND.md          Guía para conectar el frontend
+└── pom.xml
+```
+
+## Instalación
+
+Requiere JDK 17 o superior, Maven 3.9+ y MySQL 8 (o Docker para levantarlo).
+
+```
+git clone https://github.com/AngeCO25/EVA3_002D_ACarrasco_VGrinen_BSanhueza.git
+cd EVA3_002D_ACarrasco_VGrinen_BSanhueza
+docker compose up -d
+```
+
+Configurar las variables de entorno (ver `.env.example`):
+
+```
 export DB_URL="jdbc:mysql://localhost:3306/comprasegura?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=America/Santiago"
 export DB_USER=comprasegura
 export DB_PASS=comprasegura
 export JWT_SECRET="$(openssl rand -base64 48)"
-export ADMIN_PASSWORD='Admin1234'          # clave del administrador inicial
-
-# 3. Arrancar
-mvn spring-boot:run
+export ADMIN_PASSWORD='Admin1234'
 ```
-
-La API queda en `http://localhost:8080`. Al primer arranque se **crean las tablas** y se carga el
-catálogo inicial (5 categorías, 5 proveedores, 10 productos, los mismos de `productos.js`) y el usuario
-administrador `admin@comprasegura.cl` con la clave de `ADMIN_PASSWORD`.
-
-Comprobar: `curl http://localhost:8080/api/health` y `curl http://localhost:8080/api/productos`.
-
-## Variables de entorno
 
 | Variable | Obligatoria | Descripción |
 |---|---|---|
-| `JWT_SECRET` | **Sí** | Clave de firma en Base64, mínimo 32 bytes. `openssl rand -base64 48`. Si falta, la app no arranca. |
-| `DB_URL` / `DB_USER` / `DB_PASS` | Sí en prod | Conexión a MySQL. |
-| `ADMIN_PASSWORD` | Recomendada | Si está vacía no se crea el administrador (y nadie podrá aprobar proveedores). |
-| `ADMIN_EMAIL` | No | Por defecto `admin@comprasegura.cl`. |
-| `JWT_EXPIRATION_MINUTES` | No | Duración del token. Por defecto 120. |
-| `CORS_ALLOWED_ORIGINS` | No | Orígenes del frontend separados por coma. Por defecto `http://localhost:5173`. |
-| `DDL_AUTO` | No | `update` (defecto). En producción real conviene `validate` + migraciones (Flyway). |
-| `PORT` | No | Por defecto 8080. |
+| `JWT_SECRET` | Sí | Clave de firma de los tokens, en Base64 y de al menos 32 bytes. Sin ella la aplicación no inicia |
+| `DB_URL`, `DB_USER`, `DB_PASS` | Sí | Conexión a MySQL |
+| `ADMIN_PASSWORD` | Recomendada | Clave del administrador inicial. Si no se define, no se crea el administrador |
+| `ADMIN_EMAIL` | No | Correo del administrador. Por defecto `admin@comprasegura.cl` |
+| `JWT_EXPIRATION_MINUTES` | No | Duración del token. Por defecto 120 |
+| `CORS_ALLOWED_ORIGINS` | No | Orígenes permitidos del frontend, separados por coma |
+
+## Ejecución
+
+```
+mvn spring-boot:run
+```
+
+La API queda disponible en http://localhost:8080
+
+Al primer arranque se crean las tablas, se carga el catálogo inicial (5 categorías,
+5 proveedores y 10 productos) y se crea el usuario administrador.
+
+Para comprobar que funciona: http://localhost:8080/api/health
+
+Para generar el archivo ejecutable:
+
+```
+mvn clean package -DskipTests
+java -jar target/comprasegura-api-1.0.0.jar
+```
 
 ## Roles
 
-| Rol | Cómo se obtiene | Puede |
+| Rol | Cómo se obtiene | Permisos |
 |---|---|---|
-| `CLIENTE` | `POST /api/auth/registro-cliente` (activo al instante) | Carrito, pedidos |
-| `PROVEEDOR` | `POST /api/auth/registro-proveedor` (queda **PENDIENTE** hasta que el admin apruebe) | Todo lo del cliente + crear/editar/borrar **sus** productos |
-| `ADMIN` | Creado al arrancar | Todo + aprobar/rechazar proveedores y gestionar cualquier producto |
+| CLIENTE | `POST /api/auth/registro-cliente`, queda activo al instante | Carrito y pedidos |
+| PROVEEDOR | `POST /api/auth/registro-proveedor`, queda pendiente hasta que el administrador lo apruebe | Lo del cliente, más crear, editar y eliminar sus propios productos |
+| ADMIN | Se crea al iniciar la aplicación | Todo lo anterior, aprobar o rechazar proveedores y gestionar cualquier producto |
 
 ## Endpoints
 
-Autenticación: cabecera `Authorization: Bearer <token>`.
+Las rutas protegidas requieren la cabecera `Authorization: Bearer <token>`.
 
 | Método | Ruta | Acceso | Descripción |
 |---|---|---|---|
-| POST | `/api/auth/login` | Público | `{correo, clave}` → `{token, tipo, expiraEnMinutos, usuario}` |
-| POST | `/api/auth/registro-proveedor` | Público | Formulario de `Registro.jsx`. 201 / 400 / 409 |
-| POST | `/api/auth/registro-cliente` | Público | `{nombre, correo, clave}` |
-| GET | `/api/auth/me` | Token | Usuario del token |
-| GET | `/api/productos?categoria=&rut=` | Público | Catálogo (filtros opcionales) |
-| GET | `/api/productos/{codigo}` | Público | Detalle (404 si no existe) |
-| POST | `/api/productos` | Proveedor / Admin | Crea (código `P011`, `P012`… automático) |
-| PUT | `/api/productos/{codigo}` | Dueño / Admin | Edita |
-| DELETE | `/api/productos/{codigo}` | Dueño / Admin | Elimina |
-| GET | `/api/categorias` · `/api/proveedores` · `/api/regiones` | Público | Listas de apoyo |
-| GET | `/api/carrito` | Token | `{items, cantidadTotal, total}` |
-| POST | `/api/carrito/items` | Token | `{codigo}` suma 1 unidad |
-| PUT | `/api/carrito/items/{codigo}` | Token | `{cantidad}` (se ajusta entre 1 y el stock) |
-| DELETE | `/api/carrito/items/{codigo}` · `/api/carrito` | Token | Quitar uno / vaciar |
-| POST | `/api/pedidos` | Token | "Pagar": crea el pedido, descuenta stock, vacía el carrito |
-| GET | `/api/pedidos` · `/api/pedidos/{id}` | Token | Historial propio |
-| GET | `/api/admin/cuentas?estado=PENDIENTE` | Admin | Solicitudes de proveedores |
-| PUT | `/api/admin/cuentas/{id}/aprobar` · `/rechazar` | Admin | Cambia el estado |
-| GET | `/api/health` | Público | `{"status":"UP"}` |
+| POST | `/api/auth/login` | Público | Inicia sesión y entrega el token JWT |
+| POST | `/api/auth/registro-proveedor` | Público | Solicitud de registro de un proveedor |
+| POST | `/api/auth/registro-cliente` | Público | Registro de un comprador |
+| GET | `/api/auth/me` | Token | Datos del usuario autenticado |
+| GET | `/api/productos` | Público | Catálogo, con filtros opcionales `categoria` y `rut` |
+| GET | `/api/productos/{codigo}` | Público | Detalle de un producto |
+| POST | `/api/productos` | Proveedor o Admin | Crea un producto |
+| PUT | `/api/productos/{codigo}` | Dueño o Admin | Edita un producto |
+| DELETE | `/api/productos/{codigo}` | Dueño o Admin | Elimina un producto |
+| GET | `/api/categorias` | Público | Lista de categorías |
+| GET | `/api/proveedores` | Público | Lista de proveedores aprobados |
+| GET | `/api/regiones` | Público | Regiones y comunas |
+| GET | `/api/carrito` | Token | Carrito del usuario con cantidades y total |
+| POST | `/api/carrito/items` | Token | Agrega una unidad de un producto |
+| PUT | `/api/carrito/items/{codigo}` | Token | Modifica la cantidad |
+| DELETE | `/api/carrito/items/{codigo}` | Token | Quita un producto del carrito |
+| DELETE | `/api/carrito` | Token | Vacía el carrito |
+| POST | `/api/pedidos` | Token | Confirma la compra y descuenta el stock |
+| GET | `/api/pedidos` | Token | Historial de pedidos del usuario |
+| GET | `/api/pedidos/{id}` | Token | Detalle de un pedido propio |
+| GET | `/api/admin/cuentas` | Admin | Solicitudes de proveedores, filtrables por `estado` |
+| PUT | `/api/admin/cuentas/{id}/aprobar` | Admin | Aprueba un proveedor |
+| PUT | `/api/admin/cuentas/{id}/rechazar` | Admin | Rechaza un proveedor |
+| GET | `/api/health` | Público | Estado del servicio |
 
-Errores: siempre `{ status, mensaje, errores?, timestamp }`; `errores` es `{campo: mensaje}` en los 400 de validación.
-Códigos usados: 400 datos inválidos · 401 sin sesión / token inválido · 403 sin permiso o cuenta pendiente ·
-404 no existe · 409 duplicado o sin stock.
+Todos los errores responden con el mismo formato:
 
-### Prueba rápida con curl
-
-```bash
-# Login del admin
-TOKEN=$(curl -s localhost:8080/api/auth/login -H 'Content-Type: application/json' \
-  -d '{"correo":"admin@comprasegura.cl","clave":"Admin1234"}' | jq -r .token)
-
-# Registrar proveedor y verlo pendiente
-curl -s localhost:8080/api/auth/registro-proveedor -H 'Content-Type: application/json' -d '{
-  "rut":"123456785","nombre":"Mi Empresa","correo":"contacto@miempresa.cl","telefono":"+56 912345678",
-  "categoria":"CAT001","dias":5,"region":"Region Metropolitana de Santiago","comuna":"Santiago",
-  "direccion":"Calle 123","clave":"Prov12345"}'
-curl -s localhost:8080/api/admin/cuentas?estado=PENDIENTE -H "Authorization: Bearer $TOKEN"
-curl -s -X PUT localhost:8080/api/admin/cuentas/2/aprobar -H "Authorization: Bearer $TOKEN"
+```json
+{ "status": 400, "mensaje": "Hay campos con datos invalidos.", "errores": { "rut": "..." }, "timestamp": "..." }
 ```
 
-## Cómo funciona JWT aquí
+| Código | Significado |
+|---|---|
+| 400 | Datos inválidos |
+| 401 | Sin sesión o token inválido |
+| 403 | Sin permisos o cuenta pendiente de aprobación |
+| 404 | Recurso inexistente |
+| 409 | Registro duplicado o stock insuficiente |
 
-1. `POST /api/auth/login` verifica la clave (BCrypt) y devuelve un token firmado (HS256+) con id, correo y rol.
-2. El frontend lo guarda y lo envía en cada petición.
-3. `JwtAuthFilter` valida firma y expiración y **recarga el usuario desde la BD**: si el admin rechaza una
-   cuenta, su token deja de servir de inmediato.
-4. `SecurityConfig` define qué rutas son públicas y cuáles exigen rol. Sin estado de sesión en el servidor.
+## Autenticación con JWT
 
-## Pruebas
+1. El usuario inicia sesión en `POST /api/auth/login` con su correo y contraseña.
+2. El backend verifica la contraseña (guardada con BCrypt) y devuelve un token firmado con el id y el rol.
+3. El frontend envía el token en cada petición dentro de la cabecera `Authorization`.
+4. Un filtro valida la firma y la expiración, y vuelve a consultar el usuario en la base de datos, de modo que una cuenta rechazada pierde el acceso de inmediato.
+5. La configuración de seguridad define qué rutas son públicas y cuáles exigen un rol determinado.
 
-```bash
-mvn test        # usa H2 en memoria, no necesita MySQL
+## Módulos y responsables
+
+| Módulo | Paquetes y archivos principales | A cargo de |
+|---|---|---|
+| Catálogo y productos | `ProductoController`, `ProductoService`, `CatalogoController`, `Producto`, `Categoria` | _Completar_ |
+| Autenticación, JWT y registro de proveedores | `AuthController`, `AuthService`, `JwtService`, `SecurityConfig`, `RutUtil` | _Completar_ |
+| Carrito, pedidos y administración | `CarritoService`, `PedidoService`, `CuentaAdminService` | _Completar_ |
+
+## Pruebas automatizadas
+
+Ejecutar todas las pruebas (usan H2 en memoria, no requieren MySQL):
+
+```
+mvn test
 ```
 
-Cubren el validador de RUT y el flujo completo: catálogo público, 401/403, registro → aprobación → login →
-CRUD de productos propios, y carrito → compra → descuento de stock.
+| Archivo de prueba | Elemento verificado | Casos |
+|---|---|---|
+| `RutUtilTest` | Validación del RUT: formato, largo y dígito verificador | 5 |
+| `FlujoCompletoTest` | Catálogo público, rutas protegidas, registro y aprobación de proveedores, permisos por rol, validación de datos, carrito, compra y descuento de stock | 7 |
+| **Total** | **2 archivos** | **12** |
 
 ## Despliegue en AWS EC2
 
-Arquitectura sugerida:
-
 ```
-Internet ─80/443─▶ EC2 frontend (Nginx: estáticos + proxy /api) ─8080─▶ EC2 backend (este jar) ─3306─▶ RDS MySQL
+Internet ─▶ EC2 frontend (Nginx: archivos estáticos y proxy /api) ─▶ EC2 backend (jar) ─▶ RDS MySQL
 ```
 
-**Security Groups** (lo más importante): frontend abre 80/443 al mundo · backend abre 8080 **solo al SG del
-frontend** · RDS abre 3306 **solo al SG del backend**. Así el backend y la BD nunca quedan expuestos.
+- El grupo de seguridad del frontend abre los puertos 80 y 443 al público.
+- El del backend abre el puerto 8080 solo al grupo de seguridad del frontend.
+- El de la base de datos abre el puerto 3306 solo al grupo de seguridad del backend.
 
-**1. Base de datos.** Cree un RDS MySQL 8 con la base inicial `comprasegura`.
+Pasos resumidos en el backend (Amazon Linux 2023):
 
-**2. Compilar y subir el jar** (desde su PC):
-```bash
-mvn clean package -DskipTests
-scp target/comprasegura-api-1.0.0.jar ec2-user@IP_BACKEND:/tmp/comprasegura-api.jar
 ```
-
-**3. En la EC2 del backend** (Amazon Linux 2023):
-```bash
 sudo dnf install -y java-17-amazon-corretto-headless
-sudo useradd -r -s /sbin/nologin comprasegura
-sudo mkdir -p /opt/comprasegura && sudo mv /tmp/comprasegura-api.jar /opt/comprasegura/
-sudo chown -R comprasegura: /opt/comprasegura
-
-# Variables (formato CLAVE=valor, sin "export"):
-sudo tee /etc/comprasegura.env >/dev/null <<'ENV'
-DB_URL=jdbc:mysql://ENDPOINT-RDS:3306/comprasegura?useSSL=true&serverTimezone=America/Santiago
-DB_USER=admin
-DB_PASS=...
-JWT_SECRET=...            # openssl rand -base64 48
-ADMIN_PASSWORD=...
-ENV
-sudo chmod 600 /etc/comprasegura.env
-
+sudo mkdir -p /opt/comprasegura
+sudo cp comprasegura-api.jar /opt/comprasegura/
 sudo cp deploy/comprasegura.service /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now comprasegura
-journalctl -u comprasegura -f          # ver logs
-curl localhost:8080/api/health
+sudo systemctl daemon-reload
+sudo systemctl enable --now comprasegura
 ```
 
-**4. En la EC2 del frontend**: instale Nginx, copie `deploy/nginx-frontend.conf` (cambie `IP_PRIVADA_BACKEND`),
-publique el `dist/` del frontend. Detalle en `INTEGRACION_FRONTEND.md`.
+Las variables de entorno se definen en `/etc/comprasegura.env`. El frontend se publica
+con Nginx usando `deploy/nginx-frontend.conf`, que reenvía `/api` al backend. El detalle
+para conectar ambos está en `INTEGRACION_FRONTEND.md`.
 
-Para HTTPS use un dominio + Let's Encrypt (`certbot --nginx`) o un Application Load Balancer con ACM.
+## Documentación
 
-## Decisiones y límites a tener presentes
-
-- **El carrito ahora es por usuario y vive en la BD**, por eso exige iniciar sesión (el frontend actual no tenía login).
-- **Stock**: a diferencia del frontend, el backend también impide agregar más unidades que el stock, y al pagar
-  descuenta con una operación atómica (dos compras simultáneas no pueden vender de más).
-- **Clave de 8 a 10 caracteres** porque así lo exige el formulario/ERS; el backend lo repite. Un máximo tan bajo
-  limita la seguridad: si el equipo lo acepta, conviene subirlo (p. ej. a 64) en `Reglas.CLAVE` y en `validaciones.js`.
-- El token se guarda en `localStorage` del navegador (simple, pero expuesto si hubiera XSS). Es una decisión
-  razonable para este alcance; la alternativa es cookie `HttpOnly`.
-- No hay refresh token: al expirar (2 h) el usuario vuelve a iniciar sesión.
-- `ddl-auto=update` es cómodo para desarrollo; para producción real use migraciones.
-- Los códigos de producto se generan con "máximo + 1": adecuado para este volumen, no para alta concurrencia de altas.
+| Documento | Contenido |
+|---|---|
+| INTEGRACION_FRONTEND.md | Cómo conectar el frontend React con esta API y qué función reemplaza a cuál |
+| `.env.example` | Variables de entorno necesarias |
+| `deploy/` | Servicio systemd y configuración de Nginx para EC2 |
