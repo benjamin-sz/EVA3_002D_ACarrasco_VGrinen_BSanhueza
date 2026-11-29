@@ -27,16 +27,16 @@ Esta API REST entrega los datos y las reglas de negocio que consume el frontend 
 - Obtener el detalle de un producto con su proveedor, precio y stock disponible
 - Registrar empresas proveedoras con validación de RUT, correo, teléfono, región y comuna
 - Registrar clientes compradores
-- Iniciar sesión y proteger las rutas con JWT según el rol del usuario
+- Iniciar sesión e identificar al usuario en cada petición (cabecera `X-Usuario-Id`), con permisos según su rol
 - Guardar el carrito de cada usuario en la base de datos, con control de stock
 - Confirmar la compra: genera el pedido, descuenta el stock y vacía el carrito
 - Aprobar o rechazar las solicitudes de registro de proveedores (administrador)
 - Permitir que cada proveedor gestione únicamente sus propios productos
-- Exponer un **gateway** que valida el token JWT y reenvía las peticiones `/api/**` a un microservicio
+- Exponer un **gateway** que es la única puerta de entrada: maneja el CORS y reenvía las peticiones `/api/**` al backend, que queda oculto en un puerto interno
 
 En la Evaluación Parcial 2 el proyecto se reconstruyó con React y los datos se simulaban
 con `localStorage`. En esta entrega esos datos pasan a una base de datos MySQL, expuestos
-mediante una API con Spring Boot y autenticación JWT.
+mediante una API con Spring Boot, detrás de un gateway.
 
 ## Arquitectura
 
@@ -44,15 +44,15 @@ El repositorio contiene dos aplicaciones Spring Boot independientes:
 
 | Módulo | Carpeta | Descripción |
 |---|---|---|
-| **API CompraSegura** | `/` (raíz) | API REST principal: catálogo, registro, JWT, carrito, pedidos y administración. Conectada a MySQL |
-| **Gateway (portal)** | `gateway/` | Puerta de entrada: emite el JWT al iniciar sesión, lo valida en cada petición a `/api/**` y reenvía la llamada al microservicio configurado |
+| **API CompraSegura** | `/` (raíz) | API REST principal (puerto interno **8081**): catálogo, registro, carrito, pedidos y administración. Conectada a MySQL |
+| **Gateway (portal)** | `gateway/` | Puerta de entrada pública (puerto **8080**): maneja el CORS y reenvía `/api/**` al backend, ocultando su dirección y puerto |
 
 ```
-                        ┌──────────────────────────────┐
-Frontend React ───────▶ │  Gateway (portal) – JWT      │ ───▶ Microservicio (microservicio.url)
-                        └──────────────────────────────┘
-
-Frontend React ───────▶ API CompraSegura (Spring Boot) ───▶ MySQL
+                       ┌───────────────────────┐   puerto 8080    ┌───────────────────────┐   puerto 8081
+Frontend React ──────▶ │ Gateway (portal)      │ ───────────────▶ │ API CompraSegura      │ ───▶ MySQL
+   (solo conoce        │ CORS + enmascarado    │   (red interna)  │ (127.0.0.1, no se     │
+    el gateway)        └───────────────────────┘                  │  expone al exterior)  │
+                                                                  └───────────────────────┘
 ```
 
 ## Tecnologías
@@ -65,8 +65,7 @@ Frontend React ───────▶ API CompraSegura (Spring Boot) ───
 | Spring Boot | 3.3.5 | Framework base de la API REST |
 | Spring Web | Gestionada por Spring Boot | Controladores y endpoints REST |
 | Spring Data JPA (Hibernate) | Gestionada por Spring Boot | Acceso a la base de datos mediante entidades y repositorios |
-| Spring Security | Gestionada por Spring Boot | Control de acceso por rol y rutas protegidas |
-| JJWT | 0.12.6 | Generación y validación de tokens JWT |
+| spring-security-crypto | Gestionada por Spring Boot | Solo el cifrado BCrypt de contraseñas |
 | springdoc-openapi (Swagger UI) | 2.6.0 | Documentación interactiva de los endpoints |
 | MySQL | 8 | Base de datos relacional |
 | Bean Validation | Gestionada por Spring Boot | Validación de los datos recibidos |
@@ -83,7 +82,6 @@ Frontend React ───────▶ API CompraSegura (Spring Boot) ───
 | Spring Boot | 4.2.0 | Framework base |
 | Spring WebMVC | Gestionada por Spring Boot | Controladores y filtros |
 | RestClient | Incluido en Spring | Cliente HTTP hacia el microservicio |
-| JJWT (api, impl, gson) | 0.12.6 | Generación y validación de tokens JWT |
 | Maven Wrapper | Incluido (`mvnw`) | Construcción sin instalar Maven |
 
 ## Estructura del proyecto
@@ -91,32 +89,31 @@ Frontend React ───────▶ API CompraSegura (Spring Boot) ───
 ```
 EVA3_002D_ACarrasco_VGrinen_BSanhueza/
 ├── deploy/                          Archivos de despliegue en AWS EC2
-│   ├── comprasegura.service         Servicio systemd del backend
-│   └── nginx-frontend.conf          Nginx del frontend con proxy hacia /api
+│   ├── comprasegura.service         Servicio systemd del backend (puerto 8081)
+│   └── comprasegura-gateway.service Servicio systemd del gateway (puerto 8080)
 ├── frontend-integracion/
 │   └── api.js                       Cliente HTTP listo para usar en el frontend
 ├── gateway/                         Gateway / portal (Spring Boot independiente)
 │   ├── src/main/java/com/comprasegura/portal/
-│   │   ├── config/                  CORS y bean RestClient
-│   │   ├── controller/              AuthController (login) y ProxyController (reenvío /api/**)
-│   │   ├── security/                JwtUtil (emite/valida tokens) y JwtFilter
+│   │   ├── config/                  CORS (único lugar) y bean RestClient
+│   │   ├── controller/              ProxyController (reenvío /api/**)
 │   │   └── PortalApplication.java
 │   ├── src/main/resources/
-│   │   └── application.properties   Puerto, URL del microservicio y configuración JWT
+│   │   └── application.properties   Puerto, URL del backend y orígenes CORS
 │   ├── src/test/                    Prueba de arranque del contexto
 │   ├── mvnw / mvnw.cmd              Maven Wrapper
 │   └── pom.xml
 ├── src/
 │   ├── main/
 │   │   ├── java/cl/comprasegura/api/
-│   │   │   ├── config/              Seguridad, CORS, propiedades JWT y datos iniciales
+│   │   │   ├── config/              Configuración web, BCrypt y datos iniciales
 │   │   │   ├── controller/          Endpoints REST
 │   │   │   ├── dto/                 Objetos de entrada y salida de la API
 │   │   │   ├── exception/           Manejo centralizado de errores
 │   │   │   ├── model/               Entidades JPA
 │   │   │   ├── repository/          Acceso a datos
-│   │   │   ├── security/            Filtro y servicio JWT
 │   │   │   ├── service/             Reglas de negocio
+│   │   │   ├── web/                 Identificación del usuario (cabecera X-Usuario-Id)
 │   │   │   └── validation/          Validador de RUT
 │   │   └── resources/
 │   │       ├── application.properties
@@ -174,19 +171,16 @@ Configurar las variables de entorno (ver `.env.example`):
 export DB_URL="jdbc:mysql://localhost:3306/comprasegura?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=America/Santiago"
 export DB_USER=comprasegura
 export DB_PASS=comprasegura
-export JWT_SECRET="$(openssl rand -base64 48)"
 export ADMIN_PASSWORD='Admin1234'
 ```
 
 | Variable | Obligatoria | Descripción |
 |---|---|---|
-| `JWT_SECRET` | Sí | Clave de firma de los tokens, en Base64 y de al menos 32 bytes. Sin ella la aplicación no inicia |
 | `DB_URL`, `DB_USER`, `DB_PASS` | Sí | Conexión a MySQL |
 | `ADMIN_PASSWORD` | Recomendada | Clave del administrador inicial. Si no se define, no se crea el administrador |
 | `ADMIN_EMAIL` | No | Correo del administrador. Por defecto `admin@comprasegura.cl` |
-| `JWT_EXPIRATION_MINUTES` | No | Duración del token. Por defecto 120 |
-| `CORS_ALLOWED_ORIGINS` | No | Orígenes permitidos del frontend, separados por coma |
-| `PORT` | No | Puerto de la API. Por defecto 8080 |
+| `PORT` | No | Puerto **interno** de la API. Por defecto 8081 |
+| `SERVER_ADDRESS` | No | Dirección donde escucha la API. Por defecto `127.0.0.1` (solo accesible desde la misma máquina, es decir, desde el gateway) |
 | `DDL_AUTO` | No | Modo de Hibernate para las tablas. Por defecto `update` |
 
 ## Ejecución
@@ -197,9 +191,9 @@ export ADMIN_PASSWORD='Admin1234'
 mvn spring-boot:run
 ```
 
-La API queda disponible en http://localhost:8080
+La API queda disponible solo de forma interna en http://localhost:8081 (el frontend nunca la llama directo).
 
-Para comprobar que funciona: http://localhost:8080/api/health
+Para comprobar que funciona: http://localhost:8081/api/health (o, con el gateway arriba, http://localhost:8080/api/health)
 
 Para generar el archivo ejecutable:
 
@@ -217,39 +211,39 @@ cd gateway
 
 Configuración en `gateway/src/main/resources/application.properties`:
 
-| Propiedad | Valor por defecto | Descripción |
-|---|---|---|
-| `server.port` | `8080` | Puerto del gateway |
-| `microservicio.url` | `http://localhost:8081` | Dirección del microservicio al que se reenvían las peticiones |
-| `jwt.secreto` | _(definido en el archivo)_ | Clave con la que el gateway firma y valida sus tokens |
-| `jwt.duracion` | `3600000` | Duración del token en milisegundos (1 hora) |
+| Propiedad | Variable de entorno | Valor por defecto | Descripción |
+|---|---|---|---|
+| `server.port` | `GATEWAY_PORT` | `8080` | Puerto público del gateway (el único que usa el frontend) |
+| `microservicio.url` | `BACKEND_URL` | `http://127.0.0.1:8081` | Dirección interna del backend |
+| `cors.allowed-origins` | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173` | Orígenes del frontend permitidos, separados por coma |
 
-> **Importante:** tanto la API como el gateway usan por defecto el puerto 8080. Para ejecutarlos
-> al mismo tiempo, cambia el puerto de uno de ellos (por ejemplo, la API con `PORT=8082`).
+> **Puertos:** el gateway usa el **8080** (público) y la API el **8081** (interno), así que ya no
+> chocan. Para cambiarlos: `GATEWAY_PORT` en el gateway, y `PORT` en la API junto con `BACKEND_URL`
+> en el gateway. Orden de arranque: primero la API, luego el gateway.
 
 #### Cómo funciona el gateway
 
-| Método | Ruta | Acceso | Descripción |
-|---|---|---|---|
-| POST | `/auth/login` | Público | Consulta las credenciales en el microservicio (`/api/v1/usuarios/login`) y, si son válidas, entrega un token JWT con el correo y el perfil |
-| `*` | `/api/**` | Token | Valida el JWT y reenvía la petición (método, ruta, query y cuerpo) al microservicio |
+| Método | Ruta | Descripción |
+|---|---|---|
+| `*` | `/api/**` | Reenvía la petición (método, ruta, query y cuerpo) a la API. Es la única ruta que atiende; cualquier otra devuelve 404 |
+| `OPTIONS` | `/api/**` | Preflight de CORS: lo responde el gateway sin consultar a la API |
 
-- Si falta el token o es inválido o vencido, responde `401`.
-- Si las credenciales son incorrectas, responde `401`.
-- Si el microservicio no responde, el gateway devuelve `503`.
-- Las peticiones `OPTIONS` (CORS) no exigen token.
+- **CORS:** se configura solo en el gateway (`CORS_ALLOWED_ORIGINS`). La API no tiene CORS.
+- **Enmascarado:** el frontend solo conoce la dirección del gateway. La dirección y el puerto de la API no salen en ninguna respuesta; si la API falla o no responde, el gateway devuelve un `503` genérico.
+- Solo viajan hacia la API las cabeceras `Accept`, `Content-Type` y `X-Usuario-Id`, y solo vuelven el código y el cuerpo JSON. Rutas internas como Swagger no pasan por el gateway.
+- Las rutas con `..`, `;` o `//` se rechazan con `400`.
 
 ## Documentación de la API (Swagger)
 
-Con la API en ejecución, los endpoints se pueden ver y probar desde Swagger UI:
+Con la API en ejecución, los endpoints se pueden ver y probar desde Swagger UI (solo de forma interna, en el puerto de la API; el gateway no lo expone):
 
 | Recurso | URL |
 |---|---|
-| Swagger UI | http://localhost:8080/swagger-ui/index.html |
-| Especificación OpenAPI (JSON) | http://localhost:8080/v3/api-docs |
+| Swagger UI | http://localhost:8081/swagger-ui/index.html |
+| Especificación OpenAPI (JSON) | http://localhost:8081/v3/api-docs |
 
-Para probar las rutas protegidas desde Swagger: ejecutar `POST /api/auth/login`, copiar el
-`token` de la respuesta, pulsar **Authorize** y pegarlo.
+Para probar las rutas que requieren sesión desde Swagger: ejecutar `POST /api/auth/login`, copiar el
+`id` de la respuesta y enviarlo en la cabecera `X-Usuario-Id`.
 
 ## Roles
 
@@ -261,14 +255,14 @@ Para probar las rutas protegidas desde Swagger: ejecutar `POST /api/auth/login`,
 
 ## Endpoints de la API (CRUD)
 
-Las rutas protegidas requieren la cabecera `Authorization: Bearer <token>`.
+Las rutas marcadas como «Sesión» requieren la cabecera `X-Usuario-Id: <id del usuario>` (el `id` que devuelve el login). Estas rutas se llaman a través del gateway (puerto 8080).
 
 | Método | Ruta | Acceso | Descripción |
 |---|---|---|---|
-| POST | `/api/auth/login` | Público | Inicia sesión y entrega el token JWT |
+| POST | `/api/auth/login` | Público | Valida correo y clave y entrega los datos del usuario (incluido su `id`) |
 | POST | `/api/auth/registro-proveedor` | Público | Solicitud de registro de un proveedor |
 | POST | `/api/auth/registro-cliente` | Público | Registro de un comprador |
-| GET | `/api/auth/me` | Token | Datos del usuario autenticado |
+| GET | `/api/auth/me` | Sesión | Datos del usuario de la sesión |
 | GET | `/api/productos` | Público | Catálogo, con filtros opcionales `categoria` y `rut` |
 | GET | `/api/productos/{codigo}` | Público | Detalle de un producto |
 | POST | `/api/productos` | Proveedor o Admin | Crea un producto |
@@ -277,14 +271,14 @@ Las rutas protegidas requieren la cabecera `Authorization: Bearer <token>`.
 | GET | `/api/categorias` | Público | Lista de categorías |
 | GET | `/api/proveedores` | Público | Lista de proveedores aprobados |
 | GET | `/api/regiones` | Público | Regiones y comunas |
-| GET | `/api/carrito` | Token | Carrito del usuario con cantidades y total |
-| POST | `/api/carrito/items` | Token | Agrega una unidad de un producto |
-| PUT | `/api/carrito/items/{codigo}` | Token | Modifica la cantidad |
-| DELETE | `/api/carrito/items/{codigo}` | Token | Quita un producto del carrito |
-| DELETE | `/api/carrito` | Token | Vacía el carrito |
-| POST | `/api/pedidos` | Token | Confirma la compra y descuenta el stock |
-| GET | `/api/pedidos` | Token | Historial de pedidos del usuario |
-| GET | `/api/pedidos/{id}` | Token | Detalle de un pedido propio |
+| GET | `/api/carrito` | Sesión | Carrito del usuario con cantidades y total |
+| POST | `/api/carrito/items` | Sesión | Agrega una unidad de un producto |
+| PUT | `/api/carrito/items/{codigo}` | Sesión | Modifica la cantidad |
+| DELETE | `/api/carrito/items/{codigo}` | Sesión | Quita un producto del carrito |
+| DELETE | `/api/carrito` | Sesión | Vacía el carrito |
+| POST | `/api/pedidos` | Sesión | Confirma la compra y descuenta el stock |
+| GET | `/api/pedidos` | Sesión | Historial de pedidos del usuario |
+| GET | `/api/pedidos/{id}` | Sesión | Detalle de un pedido propio |
 | GET | `/api/admin/cuentas` | Admin | Solicitudes de proveedores, filtrables por `estado` |
 | PUT | `/api/admin/cuentas/{id}/aprobar` | Admin | Aprueba un proveedor |
 | PUT | `/api/admin/cuentas/{id}/rechazar` | Admin | Rechaza un proveedor |
@@ -299,7 +293,7 @@ Todos los errores responden con el mismo formato:
 | Código | Significado |
 |---|---|
 | 400 | Datos inválidos |
-| 401 | Sin sesión o token inválido |
+| 401 | Sin sesión (falta `X-Usuario-Id` o el usuario no existe) o credenciales incorrectas |
 | 403 | Sin permisos o cuenta pendiente de aprobación |
 | 404 | Recurso inexistente |
 | 409 | Registro duplicado o stock insuficiente |
@@ -312,38 +306,36 @@ que los componentes casi no cambian: lo que cambia es de dónde salen los datos.
 
 **Flujo de datos:**
 
-1. El frontend llama a la API mediante `frontend-integracion/api.js`, que agrega el token en cada petición y maneja los errores.
-2. En desarrollo, Vite redirige `/api` hacia `http://localhost:8080`; en producción lo hace Nginx. Así el navegador habla con un solo origen y no hay problemas de CORS.
-3. La API valida el token, aplica las reglas de negocio, consulta MySQL y responde en JSON.
-4. Si el token falta o venció (`401`), el frontend descarta la sesión y lleva al usuario al login.
+1. El frontend llama al gateway mediante `frontend-integracion/api.js`, que agrega la cabecera `X-Usuario-Id` en cada petición y maneja los errores.
+2. En desarrollo, Vite redirige `/api` hacia el gateway (`http://localhost:8080`); en producción el frontend se construye con `VITE_API_URL` apuntando al gateway. El gateway maneja el CORS y reenvía a la API.
+3. La API identifica al usuario, aplica las reglas de negocio, consulta MySQL y responde en JSON.
+4. Si la sesión falta o ya no es válida (`401`), el frontend la descarta y lleva al usuario al login.
 
 El detalle paso a paso (qué función reemplaza a cuál) está en `INTEGRACION_FRONTEND.md`.
 
-## Autenticación con JWT
+## Identificación del usuario (sin JWT)
 
-### En la API CompraSegura
+El proyecto no usa JWT ni Spring Security:
 
-1. El usuario inicia sesión en `POST /api/auth/login` con su correo y contraseña.
-2. El backend verifica la contraseña (guardada con BCrypt) y devuelve un token firmado con el id y el rol.
-3. El frontend envía el token en cada petición dentro de la cabecera `Authorization`.
-4. Un filtro valida la firma y la expiración, y vuelve a consultar el usuario en la base de datos, de modo que una cuenta rechazada pierde el acceso de inmediato.
-5. La configuración de seguridad define qué rutas son públicas y cuáles exigen un rol determinado.
-6. La API es *stateless* (sin sesiones ni cookies), por lo que CSRF está deshabilitado y CORS solo permite los orígenes configurados.
+1. El usuario inicia sesión en `POST /api/auth/login` con su correo y contraseña. La API verifica la contraseña (guardada con BCrypt) y devuelve los datos del usuario, incluido su `id`.
+2. El frontend guarda esos datos y envía el `id` en la cabecera `X-Usuario-Id` en cada petición.
+3. La API busca al usuario en la base de datos en cada petición y exige que su cuenta esté aprobada; una cuenta rechazada pierde el acceso de inmediato.
+4. Los permisos por rol (cliente, proveedor, administrador) se verifican en los controladores y servicios.
 
-### En el gateway
-
-1. El usuario inicia sesión en `POST /auth/login` del gateway.
-2. El gateway valida las credenciales contra el microservicio y genera un JWT (HS256) con el correo como `subject` y el `perfil` como claim.
-3. `JwtFilter` revisa la cabecera `Authorization: Bearer <token>` en toda ruta `/api/**` antes de reenviarla.
+> **Importante:** como no hay token firmado, la cabecera `X-Usuario-Id` no es una prueba de identidad:
+> cualquiera que pueda llamar al gateway y conozca el `id` de otro usuario podría actuar como él. Es
+> aceptable para un proyecto académico o de demostración, pero antes de usarlo con usuarios reales
+> hay que volver a agregar algún mecanismo de autenticación (tokens, sesión con cookie, etc.). Por eso
+> la API escucha solo en `127.0.0.1`: la única forma de llegar a ella debe ser pasando por el gateway.
 
 ## Módulos y responsables
 
 | Módulo | Paquetes y archivos principales | A cargo de |
 |---|---|---|
 | Catálogo y productos | `ProductoController`, `ProductoService`, `CatalogoController`, `Producto`, `Categoria` | _Completar_ |
-| Autenticación, JWT y registro de proveedores | `AuthController`, `AuthService`, `JwtService`, `SecurityConfig`, `RutUtil` | _Completar_ |
+| Autenticación y registro de proveedores | `AuthController`, `AuthService`, `UsuarioActualResolver`, `RutUtil` | _Completar_ |
 | Carrito, pedidos y administración | `CarritoService`, `PedidoService`, `CuentaAdminService` | _Completar_ |
-| Gateway / portal | `gateway/`: `AuthController`, `ProxyController`, `JwtFilter`, `JwtUtil`, `ConfiguracionWeb` | _Completar_ |
+| Gateway / portal | `gateway/`: `ProxyController`, `ConfiguracionWeb` (CORS) | _Completar_ |
 
 ## Pruebas automatizadas
 
@@ -356,7 +348,7 @@ mvn test
 | Archivo de prueba | Elemento verificado | Casos |
 |---|---|---|
 | `RutUtilTest` | Validación del RUT: formato, largo y dígito verificador | 5 |
-| `FlujoCompletoTest` | Catálogo público, rutas protegidas, registro y aprobación de proveedores, permisos por rol, validación de datos, carrito, compra y descuento de stock | 7 |
+| `FlujoCompletoTest` | Catálogo público, rutas que exigen sesión, registro y aprobación de proveedores, permisos por rol, validación de datos, carrito, compra y descuento de stock | 7 |
 | **Total API** | **2 archivos** | **12** |
 
 Gateway:
@@ -373,11 +365,11 @@ cd gateway
 ## Despliegue en AWS EC2
 
 ```
-Internet ─▶ EC2 frontend (Nginx: archivos estáticos y proxy /api) ─▶ EC2 backend (jar) ─▶ RDS MySQL
+Navegador ─▶ Gateway :8080 ─▶ Backend :8081 (jar) ─▶ RDS MySQL
 ```
 
-- El grupo de seguridad del frontend abre los puertos 80 y 443 al público.
-- El del backend abre el puerto 8080 solo al grupo de seguridad del frontend.
+- El grupo de seguridad del gateway abre el puerto 8080 al público (es la única puerta de entrada).
+- El del backend abre el puerto 8081 solo al grupo de seguridad del gateway (si ambos van en la misma EC2, no se abre al exterior y la API escucha en `127.0.0.1`; si van en máquinas distintas, defina `SERVER_ADDRESS=0.0.0.0` en el backend).
 - El de la base de datos abre el puerto 3306 solo al grupo de seguridad del backend.
 
 Pasos resumidos en el backend (Amazon Linux 2023):
@@ -391,15 +383,17 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now comprasegura
 ```
 
-Las variables de entorno se definen en `/etc/comprasegura.env`. El frontend se publica
-con Nginx usando `deploy/nginx-frontend.conf`, que reenvía `/api` al backend.
+Las variables de entorno del backend se definen en `/etc/comprasegura.env`. El gateway se instala igual, con
+`deploy/comprasegura-gateway.service` y sus variables (`BACKEND_URL`, `CORS_ALLOWED_ORIGINS`) en
+`/etc/comprasegura-gateway.env`. El frontend se construye con `VITE_API_URL` apuntando al gateway y su
+origen se agrega a `CORS_ALLOWED_ORIGINS`.
 
 ## Documentación del proyecto
 
 | Documento | Contenido |
 |---|---|
-| `INTEGRACION_FRONTEND.md` | Cómo conectar el frontend React con esta API y qué función reemplaza a cuál |
+| `INTEGRACION_FRONTEND.md` | Cómo conectar el frontend React con el gateway y qué función reemplaza a cuál |
 | `.env.example` | Variables de entorno necesarias |
-| `deploy/` | Servicio systemd y configuración de Nginx para EC2 |
-| `frontend-integracion/api.js` | Cliente HTTP del frontend (maneja el token y los errores) |
+| `deploy/` | Servicios systemd del backend y del gateway para EC2 |
+| `frontend-integracion/api.js` | Cliente HTTP del frontend (maneja la sesión y los errores) |
 | `gateway/` | Código y configuración del gateway / portal |

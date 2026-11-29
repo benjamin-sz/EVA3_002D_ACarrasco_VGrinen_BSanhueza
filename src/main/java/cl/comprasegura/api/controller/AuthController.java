@@ -1,16 +1,14 @@
 package cl.comprasegura.api.controller;
 
-import cl.comprasegura.api.dto.AuthResponse;
 import cl.comprasegura.api.dto.LoginRequest;
 import cl.comprasegura.api.dto.RegistroClienteRequest;
 import cl.comprasegura.api.dto.RegistroProveedorRequest;
 import cl.comprasegura.api.dto.RegistroResponse;
 import cl.comprasegura.api.dto.UsuarioResponse;
-import cl.comprasegura.api.security.UsuarioDetails;
+import cl.comprasegura.api.web.UsuarioActual;
 import cl.comprasegura.api.service.AuthService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -28,8 +26,9 @@ public class AuthController {
         this.authService = authService;
     }
 
+    /** Valida correo y clave y devuelve los datos del usuario (el frontend guarda su "id"). */
     @PostMapping("/login")
-    public AuthResponse login(@Valid @RequestBody LoginRequest req) {
+    public UsuarioResponse login(@Valid @RequestBody LoginRequest req) {
         return authService.login(req);
     }
 
@@ -46,9 +45,9 @@ public class AuthController {
         return authService.registrarCliente(req);
     }
 
-    /** Datos del usuario dueno del token (sirve para restaurar la sesion al recargar la pagina). */
+    /** Datos del usuario indicado en X-Usuario-Id (sirve para restaurar la sesion al recargar la pagina). */
     @GetMapping("/me")
-    public UsuarioResponse me(@AuthenticationPrincipal UsuarioDetails usuario) {
+    public UsuarioResponse me(UsuarioActual usuario) {
         return authService.perfil(usuario.getId());
     }
 }

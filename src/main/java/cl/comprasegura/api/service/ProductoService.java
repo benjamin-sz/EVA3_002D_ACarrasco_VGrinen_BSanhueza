@@ -11,7 +11,7 @@ import cl.comprasegura.api.repository.CarritoItemRepository;
 import cl.comprasegura.api.repository.CategoriaRepository;
 import cl.comprasegura.api.repository.ProductoRepository;
 import cl.comprasegura.api.repository.ProveedorRepository;
-import cl.comprasegura.api.security.UsuarioDetails;
+import cl.comprasegura.api.web.UsuarioActual;
 import cl.comprasegura.api.validation.RutUtil;
 import java.util.List;
 import org.springframework.data.domain.Sort;
@@ -59,7 +59,7 @@ public class ProductoService {
     }
 
     @Transactional
-    public ProductoResponse crear(ProductoRequest req, UsuarioDetails usuario) {
+    public ProductoResponse crear(ProductoRequest req, UsuarioActual usuario) {
         Proveedor proveedor = resolverProveedor(req.rut(), usuario);
         Producto producto = new Producto();
         producto.setCodigo(siguienteCodigo());
@@ -68,7 +68,7 @@ public class ProductoService {
     }
 
     @Transactional
-    public ProductoResponse actualizar(String codigo, ProductoRequest req, UsuarioDetails usuario) {
+    public ProductoResponse actualizar(String codigo, ProductoRequest req, UsuarioActual usuario) {
         Producto producto = buscar(codigo);
         verificarDuenio(producto, usuario);
 
@@ -82,7 +82,7 @@ public class ProductoService {
     }
 
     @Transactional
-    public void eliminar(String codigo, UsuarioDetails usuario) {
+    public void eliminar(String codigo, UsuarioActual usuario) {
         Producto producto = buscar(codigo);
         verificarDuenio(producto, usuario);
         carritoRepository.deleteByProductoCodigo(codigo);
@@ -96,7 +96,7 @@ public class ProductoService {
                 .orElseThrow(() -> ApiException.notFound("El producto solicitado no existe."));
     }
 
-    private void verificarDuenio(Producto producto, UsuarioDetails usuario) {
+    private void verificarDuenio(Producto producto, UsuarioActual usuario) {
         if (usuario.getRol() == Rol.ADMIN) {
             return;
         }
@@ -107,7 +107,7 @@ public class ProductoService {
     }
 
     /** Admin: indica el proveedor en la solicitud. Proveedor: siempre el suyo. */
-    private Proveedor resolverProveedor(String rutSolicitado, UsuarioDetails usuario) {
+    private Proveedor resolverProveedor(String rutSolicitado, UsuarioActual usuario) {
         String rut;
         if (usuario.getRol() == Rol.ADMIN) {
             if (rutSolicitado == null || rutSolicitado.isBlank()) {

@@ -13,8 +13,20 @@ import org.springframework.web.client.RestClient;
 
 import java.net.URI;
 
+/**
+ * Unica puerta de entrada a la API. El navegador solo conoce la direccion del gateway:
+ * la direccion, el puerto y las rutas internas del backend nunca salen de aqui.
+ * <ul>
+ *   <li>Solo se reenvia lo que empieza con /api/ (Swagger y cualquier otra ruta del backend quedan fuera).</li>
+ *   <li>Hacia el backend viajan solo las cabeceras necesarias y desde el backend vuelven solo
+ *       estado y cuerpo JSON: no se filtran cabeceras internas (Server, etc.).</li>
+ *   <li>Si el backend falla, el cliente recibe un mensaje generico, sin direcciones ni detalles.</li>
+ * </ul>
+ */
 @RestController
 public class ProxyController {
+
+    private static final String CABECERA_USUARIO = "X-Usuario-Id";
 
     private final RestClient cliente;
 
@@ -29,14 +41,25 @@ public class ProxyController {
     public ResponseEntity<String> reenviar(HttpServletRequest peticion,
                                            @RequestBody(required = false) String cuerpo) {
 
+        String ruta = peticion.getRequestURI();
+        if (ruta.contains("..") || ruta.contains(";") || ruta.contains("//")) {
+            return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON)
+                    .body("{\"status\":400,\"mensaje\":\"Ruta invalida.\"}");
+        }
+
         String consulta = peticion.getQueryString();
-        String destino = microservicio + peticion.getRequestURI()
-                + (consulta == null ? "" : "?" + consulta);
+        String destino = microservicio + ruta + (consulta == null ? "" : "?" + consulta);
 
         try {
             RestClient.RequestBodySpec envio = cliente
                     .method(HttpMethod.valueOf(peticion.getMethod()))
-                    .uri(URI.create(destino));
+                    .uri(URI.create(destino))
+                    .accept(MediaType.APPLICATION_JSON);
+
+            String usuario = peticion.getHeader(CABECERA_USUARIO);
+            if (usuario != null && !usuario.isBlank()) {
+                envio = envio.header(CABECERA_USUARIO, usuario);
+            }
 
             if (cuerpo != null && !cuerpo.isBlank()) {
                 envio = envio.contentType(MediaType.APPLICATION_JSON).body(cuerpo);
@@ -52,7 +75,8 @@ public class ProxyController {
 
         } catch (Exception e) {
             return ResponseEntity.status(503)
-                    .body("{\"error\":\"El microservicio no responde\"}");
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body("{\"status\":503,\"mensaje\":\"El servicio no esta disponible por el momento.\"}");
         }
     }
 }

@@ -2,12 +2,12 @@ package cl.comprasegura.api.controller;
 
 import cl.comprasegura.api.dto.ProductoRequest;
 import cl.comprasegura.api.dto.ProductoResponse;
-import cl.comprasegura.api.security.UsuarioDetails;
+import cl.comprasegura.api.web.UsuarioActual;
+import cl.comprasegura.api.model.Rol;
 import cl.comprasegura.api.service.ProductoService;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -45,19 +45,22 @@ public class ProductoController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ProductoResponse crear(@Valid @RequestBody ProductoRequest req,
-                                  @AuthenticationPrincipal UsuarioDetails usuario) {
+                                  UsuarioActual usuario) {
+        usuario.exigirRol(Rol.ADMIN, Rol.PROVEEDOR);
         return productoService.crear(req, usuario);
     }
 
     @PutMapping("/{codigo}")
     public ProductoResponse actualizar(@PathVariable String codigo, @Valid @RequestBody ProductoRequest req,
-                                       @AuthenticationPrincipal UsuarioDetails usuario) {
+                                       UsuarioActual usuario) {
+        usuario.exigirRol(Rol.ADMIN, Rol.PROVEEDOR);
         return productoService.actualizar(codigo, req, usuario);
     }
 
     @DeleteMapping("/{codigo}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void eliminar(@PathVariable String codigo, @AuthenticationPrincipal UsuarioDetails usuario) {
+    public void eliminar(@PathVariable String codigo, UsuarioActual usuario) {
+        usuario.exigirRol(Rol.ADMIN, Rol.PROVEEDOR);
         productoService.eliminar(codigo, usuario);
     }
 }

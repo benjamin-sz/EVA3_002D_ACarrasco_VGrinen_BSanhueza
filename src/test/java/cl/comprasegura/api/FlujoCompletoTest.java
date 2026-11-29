@@ -23,7 +23,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /**
- * Pruebas de integracion con H2 en memoria y la cadena de seguridad real (JWT incluido).
+ * Pruebas de integracion con H2 en memoria y identificacion por la cabecera X-Usuario-Id.
  * Cada prueba usa datos propios para no depender del orden de ejecucion.
  */
 @SpringBootTest
@@ -38,10 +38,10 @@ class FlujoCompletoTest {
 
     // ------------------------------------------------------------ utilidades
 
-    private ResultActions enviar(MockHttpServletRequestBuilder req, String token, Object cuerpo)
+    private ResultActions enviar(MockHttpServletRequestBuilder req, String usuarioId, Object cuerpo)
             throws Exception {
-        if (token != null) {
-            req.header("Authorization", "Bearer " + token);
+        if (usuarioId != null) {
+            req.header("X-Usuario-Id", usuarioId);
         }
         if (cuerpo != null) {
             req.contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(cuerpo));
@@ -53,7 +53,7 @@ class FlujoCompletoTest {
         String respuesta = enviar(post("/api/auth/login"), null, Map.of("correo", correo, "clave", clave))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        return mapper.readTree(respuesta).get("token").asText();
+        return mapper.readTree(respuesta).get("id").asText();
     }
 
     private Map<String, Object> proveedorValido(String rut, String correo) {
@@ -98,11 +98,12 @@ class FlujoCompletoTest {
     // ------------------------------------------------------------ seguridad
 
     @Test
-    void rutasProtegidasExigenToken() throws Exception {
+    void rutasProtegidasExigenUsuario() throws Exception {
         enviar(get("/api/carrito"), null, null).andExpect(status().isUnauthorized());
         enviar(post("/api/productos"), null, productoValido("X")).andExpect(status().isUnauthorized());
-        enviar(get("/api/carrito"), "token.invalido.xyz", null).andExpect(status().isUnauthorized());
+        enviar(get("/api/carrito"), "no-es-un-id", null).andExpect(status().isUnauthorized());
         enviar(get("/api/admin/cuentas"), null, null).andExpect(status().isUnauthorized());
+        enviar(get("/api/carrito"), "999999", null).andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -151,28 +152,28 @@ class FlujoCompletoTest {
                 .andExpect(jsonPath("$.estado", is("APROBADA")));
 
         // 5. Ahora si ingresa y crea un producto (queda asociado a su RUT)
-        String token = login(correo, "Prov12345");
-        String creado = enviar(post("/api/productos"), token, productoValido("Producto del proveedor"))
+        String sesion = login(correo, "Prov12345");
+        String creado = enviar(post("/api/productos"), sesion, productoValido("Producto del proveedor"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.rut", is(rut)))
                 .andReturn().getResponse().getContentAsString();
         String codigo = mapper.readTree(creado).get("codigo").asText();
 
         // 6. Puede editar y borrar el suyo...
-        enviar(put("/api/productos/" + codigo), token, productoValido("Nombre editado"))
+        enviar(put("/api/productos/" + codigo), sesion, productoValido("Nombre editado"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.nombre", is("Nombre editado")));
 
         // ...pero no productos de otro proveedor
-        enviar(put("/api/productos/P001"), token, productoValido("Intento ajeno"))
+        enviar(put("/api/productos/P001"), sesion, productoValido("Intento ajeno"))
                 .andExpect(status().isForbidden());
-        enviar(delete("/api/productos/P001"), token, null).andExpect(status().isForbidden());
+        enviar(delete("/api/productos/P001"), sesion, null).andExpect(status().isForbidden());
 
-        enviar(delete("/api/productos/" + codigo), token, null).andExpect(status().isNoContent());
+        enviar(delete("/api/productos/" + codigo), sesion, null).andExpect(status().isNoContent());
         enviar(get("/api/productos/" + codigo), null, null).andExpect(status().isNotFound());
 
         // 7. Un proveedor no entra a las rutas de administrador
-        enviar(get("/api/admin/cuentas"), token, null).andExpect(status().isForbidden());
+        enviar(get("/api/admin/cuentas"), sesion, null).andExpect(status().isForbidden());
     }
 
     @Test
@@ -200,10 +201,10 @@ class FlujoCompletoTest {
         enviar(post("/api/auth/registro-cliente"), null,
                 Map.of("nombre", "Cliente Uno", "correo", "cliente1@empresa.cl", "clave", "Cliente123"))
                 .andExpect(status().isCreated());
-        String token = login("cliente1@empresa.cl", "Cliente123");
+        String sesion = login("cliente1@empresa.cl", "Cliente123");
 
-        enviar(post("/api/productos"), token, productoValido("No permitido")).andExpect(status().isForbidden());
-        enviar(get("/api/auth/me"), token, null)
+        enviar(post("/api/productos"), sesion, productoValido("No permitido")).andExpect(status().isForbidden());
+        enviar(get("/api/auth/me"), sesion, null)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rol", is("CLIENTE")));
     }
@@ -215,33 +216,33 @@ class FlujoCompletoTest {
         enviar(post("/api/auth/registro-cliente"), null,
                 Map.of("nombre", "Cliente Dos", "correo", "cliente2@empresa.cl", "clave", "Cliente123"))
                 .andExpect(status().isCreated());
-        String token = login("cliente2@empresa.cl", "Cliente123");
+        String sesion = login("cliente2@empresa.cl", "Cliente123");
 
         // P010 (Caja de clavos) tiene stock 4 y precio 3490
-        enviar(post("/api/carrito/items"), token, Map.of("codigo", "P010"))
+        enviar(post("/api/carrito/items"), sesion, Map.of("codigo", "P010"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.cantidadTotal", is(1)));
 
         // Pedir 99 unidades se recorta al stock disponible, como hacia el frontend
-        enviar(put("/api/carrito/items/P010"), token, Map.of("cantidad", 99))
+        enviar(put("/api/carrito/items/P010"), sesion, Map.of("cantidad", 99))
                 .andExpect(jsonPath("$.items[0].cantidad", is(4)))
                 .andExpect(jsonPath("$.total", is(13960)));
 
         // Ya esta en el maximo: agregar una mas da conflicto
-        enviar(post("/api/carrito/items"), token, Map.of("codigo", "P010")).andExpect(status().isConflict());
+        enviar(post("/api/carrito/items"), sesion, Map.of("codigo", "P010")).andExpect(status().isConflict());
 
         // Pagar: crea el pedido, descuenta el stock y vacia el carrito
-        enviar(post("/api/pedidos"), token, null)
+        enviar(post("/api/pedidos"), sesion, null)
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.total", is(13960)))
                 .andExpect(jsonPath("$.items[0].codigo", is("P010")));
 
         enviar(get("/api/productos/P010"), null, null).andExpect(jsonPath("$.stock", is(0)));
-        enviar(get("/api/carrito"), token, null).andExpect(jsonPath("$.items", hasSize(0)));
-        enviar(get("/api/pedidos"), token, null).andExpect(jsonPath("$", hasSize(1)));
+        enviar(get("/api/carrito"), sesion, null).andExpect(jsonPath("$.items", hasSize(0)));
+        enviar(get("/api/pedidos"), sesion, null).andExpect(jsonPath("$", hasSize(1)));
 
         // Sin stock ya no se puede agregar, y pagar con carrito vacio es un error
-        enviar(post("/api/carrito/items"), token, Map.of("codigo", "P010")).andExpect(status().isConflict());
-        enviar(post("/api/pedidos"), token, null).andExpect(status().isBadRequest());
+        enviar(post("/api/carrito/items"), sesion, Map.of("codigo", "P010")).andExpect(status().isConflict());
+        enviar(post("/api/pedidos"), sesion, null).andExpect(status().isBadRequest());
     }
 }

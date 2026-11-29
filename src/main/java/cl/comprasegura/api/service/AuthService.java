@@ -1,6 +1,5 @@
 package cl.comprasegura.api.service;
 
-import cl.comprasegura.api.dto.AuthResponse;
 import cl.comprasegura.api.dto.LoginRequest;
 import cl.comprasegura.api.dto.RegistroClienteRequest;
 import cl.comprasegura.api.dto.RegistroProveedorRequest;
@@ -15,7 +14,6 @@ import cl.comprasegura.api.model.Usuario;
 import cl.comprasegura.api.repository.CategoriaRepository;
 import cl.comprasegura.api.repository.ProveedorRepository;
 import cl.comprasegura.api.repository.UsuarioRepository;
-import cl.comprasegura.api.security.JwtService;
 import cl.comprasegura.api.validation.RutUtil;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -29,25 +27,23 @@ public class AuthService {
     private final CategoriaRepository categoriaRepository;
     private final RegionService regionService;
     private final PasswordEncoder passwordEncoder;
-    private final JwtService jwtService;
 
     /** Hash de relleno: se compara cuando el correo no existe para que el login tarde lo mismo. */
     private final String hashRelleno;
 
     public AuthService(UsuarioRepository usuarioRepository, ProveedorRepository proveedorRepository,
                        CategoriaRepository categoriaRepository, RegionService regionService,
-                       PasswordEncoder passwordEncoder, JwtService jwtService) {
+                       PasswordEncoder passwordEncoder) {
         this.usuarioRepository = usuarioRepository;
         this.proveedorRepository = proveedorRepository;
         this.categoriaRepository = categoriaRepository;
         this.regionService = regionService;
         this.passwordEncoder = passwordEncoder;
-        this.jwtService = jwtService;
         this.hashRelleno = passwordEncoder.encode("relleno-no-usar");
     }
 
     @Transactional(readOnly = true)
-    public AuthResponse login(LoginRequest req) {
+    public UsuarioResponse login(LoginRequest req) {
         String correo = req.correo().trim().toLowerCase();
         Usuario usuario = usuarioRepository.findByCorreo(correo).orElse(null);
 
@@ -67,8 +63,7 @@ public class AuthService {
             default -> { }
         }
 
-        return new AuthResponse(jwtService.generar(usuario), "Bearer",
-                jwtService.getExpiracionMinutos(), UsuarioResponse.de(usuario));
+        return UsuarioResponse.de(usuario);
     }
 
     /** Equivale a "guardarCuenta" del frontend: la cuenta queda PENDIENTE hasta que el admin la apruebe. */

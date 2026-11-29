@@ -1,20 +1,29 @@
-// src/datos/api.js  -- cliente HTTP del backend. Copialo al frontend.
+// src/datos/api.js  -- cliente HTTP de CompraSegura. Copialo al frontend.
 //
+// El frontend solo habla con el GATEWAY (puerto 8080); el backend (puerto 8081) no es accesible desde fuera.
 // En desarrollo, vite.config.js redirige /api -> http://localhost:8080 (ver INTEGRACION_FRONTEND.md).
-// En produccion Nginx hace lo mismo. Si el backend esta en otro dominio, defina
-// VITE_API_URL=https://mi-backend.com/api al construir el frontend.
+// En produccion defina VITE_API_URL=http://IP_O_DOMINIO_DEL_GATEWAY:8080/api al construir el frontend
+// y agregue el origen del frontend a CORS_ALLOWED_ORIGINS del gateway (el gateway maneja el CORS).
+//
+// No hay tokens: al iniciar sesion se guarda el usuario y su "id" viaja en la cabecera X-Usuario-Id.
 const API_URL = import.meta.env.VITE_API_URL ?? "/api";
-const CLAVE_TOKEN = "token";
+const CLAVE_USUARIO = "usuario";
 
-export const getToken = () => localStorage.getItem(CLAVE_TOKEN);
-export const guardarToken = (token) =>
-  token ? localStorage.setItem(CLAVE_TOKEN, token) : localStorage.removeItem(CLAVE_TOKEN);
+export const getUsuario = () => {
+  try {
+    return JSON.parse(localStorage.getItem(CLAVE_USUARIO));
+  } catch {
+    return null;
+  }
+};
+const guardarUsuario = (usuario) =>
+  usuario ? localStorage.setItem(CLAVE_USUARIO, JSON.stringify(usuario)) : localStorage.removeItem(CLAVE_USUARIO);
 
 async function pedir(ruta, { metodo = "GET", cuerpo } = {}) {
   const headers = {};
   if (cuerpo !== undefined) headers["Content-Type"] = "application/json";
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const usuario = getUsuario();
+  if (usuario) headers["X-Usuario-Id"] = String(usuario.id);
 
   const res = await fetch(API_URL + ruta, {
     method: metodo,
@@ -26,8 +35,8 @@ async function pedir(ruta, { metodo = "GET", cuerpo } = {}) {
   const datos = await res.json().catch(() => null);
 
   if (!res.ok) {
-    // Token vencido o invalido: se descarta para que la app pida iniciar sesion de nuevo
-    if (res.status === 401) guardarToken(null);
+    // Sesion inexistente o cuenta ya no valida: se descarta para que la app pida iniciar sesion de nuevo
+    if (res.status === 401 && ruta !== "/auth/login") guardarUsuario(null);
     const error = new Error(datos?.mensaje ?? "Error al comunicarse con el servidor.");
     error.status = res.status;
     error.errores = datos?.errores; // { campo: "mensaje" } en errores de validacion (400)
@@ -38,11 +47,11 @@ async function pedir(ruta, { metodo = "GET", cuerpo } = {}) {
 
 // ---- Autenticacion ----
 export async function login(correo, clave) {
-  const datos = await pedir("/auth/login", { metodo: "POST", cuerpo: { correo, clave } });
-  guardarToken(datos.token);
-  return datos.usuario;
+  const usuario = await pedir("/auth/login", { metodo: "POST", cuerpo: { correo, clave } });
+  guardarUsuario(usuario);
+  return usuario;
 }
-export const cerrarSesion = () => guardarToken(null);
+export const cerrarSesion = () => guardarUsuario(null);
 export const usuarioActual = () => pedir("/auth/me");
 export const registrarProveedor = (datos) =>
   pedir("/auth/registro-proveedor", { metodo: "POST", cuerpo: datos });

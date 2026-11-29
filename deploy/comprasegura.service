@@ -1,5 +1,5 @@
 [Unit]
-Description=CompraSegura API (Spring Boot)
+Description=CompraSegura API - backend interno, puerto 8081 (Spring Boot)
 After=network.target
 
 [Service]
