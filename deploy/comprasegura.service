@@ -1,0 +1,15 @@
+[Unit]
+Description=CompraSegura API - backend interno, puerto 8081 (Spring Boot)
+After=network.target
+
+[Service]
+User=comprasegura
+EnvironmentFile=/etc/comprasegura.env
+# Ajusta -Xmx segun la memoria de tu instancia (t3.micro/small: 384m-512m)
+ExecStart=/usr/bin/java -Xms256m -Xmx512m -jar /opt/comprasegura/comprasegura-api.jar
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
